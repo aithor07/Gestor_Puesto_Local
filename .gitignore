@@ -41,3 +41,20 @@ app-example
 # generated native folders
 /ios
 /android
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# AI / tooling artifacts
+.claude/
+.opencode/
+.cursor/
+
+# env files (actual secrets, not .env.example)
+.env
+
+# logs
+*.log
