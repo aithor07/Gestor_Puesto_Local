@@ -383,15 +383,21 @@ export default function TPVScreen() {
       const pickedFile = result.assets[0];
       let fileUri = pickedFile.uri;
 
+      // Detect format from original file metadata BEFORE any URI manipulation,
+      // because content:// copy strips the extension from the path.
+      const isZip =
+        pickedFile.mimeType === 'application/zip' ||
+        pickedFile.name?.toLowerCase().endsWith('.zip') ||
+        fileUri.toLowerCase().endsWith('.zip');
+
       // On Android real devices, DocumentPicker may return a content:// URI.
       // The new File API only supports file:// URIs, so we use legacy FS to copy.
+      const tempFile = new File(Paths.cache, 'restore_backup_temp');
       if (fileUri.startsWith('content://')) {
-        const cachePath = `${Paths.cache}/restore_backup_temp`;
-        await LegacyFS.copyAsync({ from: fileUri, to: cachePath });
-        fileUri = cachePath;
+        await LegacyFS.copyAsync({ from: fileUri, to: tempFile.uri });
+        fileUri = tempFile.uri;
       }
 
-      const isZip = fileUri.endsWith('.zip');
       let backup: any;
       const imageUriMap: Record<string, string> = {};
 
@@ -474,6 +480,14 @@ export default function TPVScreen() {
         );
       });
 
+      // Helper: batch insert to avoid SQLite bind parameter limits
+      const BATCH_SIZE = 50;
+      const batchInsert = async (tx: any, table: any, rows: any[]) => {
+        for (let i = 0; i < rows.length; i += BATCH_SIZE) {
+          await tx.insert(table).values(rows.slice(i, i + BATCH_SIZE));
+        }
+      };
+
       await db.transaction(async (tx) => {
         // Limpiar datos existentes
         await tx.delete(sales);
@@ -484,7 +498,7 @@ export default function TPVScreen() {
 
         // Insertar categorías
         if (backup.data.categories?.length) {
-          await tx.insert(categories).values(backup.data.categories);
+          await batchInsert(tx, categories, backup.data.categories);
         }
 
         // Insertar productos con URIs corregidas
@@ -495,12 +509,12 @@ export default function TPVScreen() {
             }
             return { ...p, imageUri: null };
           });
-          await tx.insert(products).values(restoredProducts);
+          await batchInsert(tx, products, restoredProducts);
         }
 
         // Insertar modificadores
         if (backup.data.modifiers?.length) {
-          await tx.insert(modifiersTable).values(backup.data.modifiers);
+          await batchInsert(tx, modifiersTable, backup.data.modifiers);
         }
 
         // Insertar vinculaciones producto-modificador (sin IDs para evitar conflictos)
@@ -509,14 +523,19 @@ export default function TPVScreen() {
             productId: pm.productId,
             modifierId: pm.modifierId,
           }));
-          await tx.insert(productModifiers).values(cleanLinks);
+          await batchInsert(tx, productModifiers, cleanLinks);
         }
 
         // Insertar ventas
         if (backup.data.sales?.length) {
-          await tx.insert(sales).values(backup.data.sales);
+          await batchInsert(tx, sales, backup.data.sales);
         }
       });
+
+      // Clean up temp file
+      try {
+        if (tempFile.exists) tempFile.delete();
+      } catch { /* ignore cleanup errors */ }
 
       clearCart();
       setSnackbar({ visible: true, message: `✅ Base de datos restaurada desde ${pickedFile.name}` });
