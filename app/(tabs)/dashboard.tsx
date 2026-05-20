@@ -33,7 +33,8 @@ export default function DashboardScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const isTablet = width >= 700;
+  const isPhone = width < 600;
+  const isTablet = width >= 600;
 
   const [period, setPeriod] = useState<TimePeriod>('daily');
   const data = useDashboardData(period);
@@ -156,12 +157,12 @@ export default function DashboardScreen() {
         </View>
 
         {/* ── Tarjetas de métricas ── */}
-        <View style={[styles.metricsGrid, isTablet && styles.metricsGridTablet]}>
+        <View style={[styles.metricsGrid, isPhone && styles.metricsGridPhone, isTablet && styles.metricsGridTablet]}>
           <MetricCard
             icon="cash-multiple"
             label="Ingresos totales"
             value={`${data.totalRevenue.toFixed(2)} €`}
-            subtitle={`Sin IVA: ${data.totalRevenueWithoutVat.toFixed(2)} €`}
+            subtitle={`Base sin IVA: ${data.totalRevenueWithoutVat.toFixed(2)} €`}
             iconColor="#2E7D32"
             iconBackgroundColor="#E8F5E9"
           />
@@ -294,6 +295,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 12,
+  },
+  metricsGridPhone: {
+    gap: 8,
   },
   metricsGridTablet: {
     flexWrap: 'nowrap',

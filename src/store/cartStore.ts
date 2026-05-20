@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { OrderModifier } from '@/src/db/schema';
 
 // ─────────────────────────────────────────────
@@ -27,7 +29,7 @@ export type DiscountType = 'none' | 'percentage' | 'fixed' | 'free';
 
 export type CartState = {
   items: CartItem[];
-  /** Tipo de IVA en porcentaje (ej. 10 = 10%) */
+  /** Tipo de IVA en porcentaje para desglose informativo (ej. 10 = 10%) */
   vatRate: number;
   /** Tipo de descuento aplicado */
   discountType: DiscountType;
@@ -70,15 +72,15 @@ export type CartActions = {
   clearDiscount: () => void;
 
   // ── Getters calculados ──
-  /** Subtotal sin IVA ni descuento */
+  /** Subtotal con IVA incluido */
   getSubtotal: () => number;
   /** Importe del descuento en € */
   getDiscountAmount: () => number;
-  /** Subtotal después del descuento (sin IVA) */
+  /** Subtotal después del descuento (con IVA incluido) */
   getDiscountedSubtotal: () => number;
-  /** Importe del IVA sobre el subtotal con descuento */
+  /** Importe del IVA extraído del precio (los precios ya incluyen IVA) */
   getVatAmount: () => number;
-  /** Total con IVA y descuento */
+  /** Total (IVA ya incluido en los precios) */
   getTotal: () => number;
   /** Número total de artículos */
   getTotalItems: () => number;
@@ -106,7 +108,9 @@ function calcUnitPrice(basePrice: number, modifiers: OrderModifier[]): number {
 // Store
 // ─────────────────────────────────────────────
 
-export const useCartStore = create<CartState & CartActions>((set, get) => ({
+export const useCartStore = create<CartState & CartActions>()(
+  persist(
+    (set, get) => ({
   items: [],
   vatRate: 10, // IVA por defecto 10%
   discountType: 'none',
@@ -219,14 +223,28 @@ export const useCartStore = create<CartState & CartActions>((set, get) => ({
 
   getVatAmount: () => {
     const discountedSubtotal = get().getDiscountedSubtotal();
-    return discountedSubtotal * (get().vatRate / 100);
+    // Prices already include IVA, so we extract the IVA portion
+    return discountedSubtotal - (discountedSubtotal / (1 + get().vatRate / 100));
   },
 
   getTotal: () => {
-    return get().getDiscountedSubtotal() + get().getVatAmount();
+    // Prices already include IVA, so total equals the discounted subtotal
+    return get().getDiscountedSubtotal();
   },
 
   getTotalItems: () => {
     return get().items.reduce((sum, item) => sum + item.quantity, 0);
   },
-}));
+    }),
+    {
+      name: 'cart-storage',
+      storage: createJSONStorage(() => AsyncStorage),
+      partialize: (state) => ({
+        items: state.items,
+        vatRate: state.vatRate,
+        discountType: state.discountType,
+        discountValue: state.discountValue,
+      }),
+    }
+  )
+);

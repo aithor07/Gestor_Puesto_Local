@@ -20,8 +20,9 @@ export function ModifierFormModal({
 }: ModifierFormModalProps) {
   const theme = useTheme();
   const isEditing = !!editModifier;
-  const { height: windowHeight } = useWindowDimensions();
-  const modalMaxHeight = windowHeight * 0.85;
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const isPhone = windowWidth < 600;
+  const modalMaxHeight = windowHeight * (isPhone ? 0.9 : 0.85);
 
   const [name, setName] = useState('');
   const [price, setPrice] = useState('');
@@ -74,6 +75,7 @@ export function ModifierFormModal({
         contentContainerStyle={[
           styles.modal,
           { backgroundColor: theme.colors.surface, maxHeight: modalMaxHeight },
+          isPhone && { margin: 8, borderRadius: 16 },
         ]}
       >
         <View style={styles.header}>

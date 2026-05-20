@@ -29,7 +29,9 @@ export function DatabaseProvider({ children }: DatabaseProviderProps) {
         await migrate(db, migrations);
         console.log('[DB] ✅ Base de datos lista.');
 
+        console.log('[DB] Ejecutando seed...');
         await seedDatabase();
+        console.log('[DB] ✅ Seed completado.');
 
         setIsReady(true);
       } catch (err) {

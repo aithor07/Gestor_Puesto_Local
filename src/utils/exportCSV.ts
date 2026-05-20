@@ -4,10 +4,7 @@ import { and, gte, lte, eq } from 'drizzle-orm';
 import { db } from '@/src/db/client';
 import { sales } from '@/src/db/schema';
 import type { OrderLineItem } from '@/src/db/schema';
-
-function toSQLiteDate(date: Date): string {
-  return date.toISOString().replace('T', ' ').replace('.000Z', '').replace('Z', '');
-}
+import { getStartOfDay, toSQLiteDate, parseSQLiteDate } from '@/src/utils/dates';
 
 /**
  * Genera un CSV de las ventas del mes seleccionado y lo comparte
@@ -72,9 +69,9 @@ export async function exportMonthlySalesCSV(year: number, month: number) {
 
     rows.push([
       sale.id.toString(),
-      new Date(sale.timestamp).toLocaleString('es-ES'),
+      parseSQLiteDate(sale.timestamp).toLocaleString('es-ES'),
       sale.customerName || '',
-      sale.paymentMethod === 'cash' ? 'Efectivo' : 'Tarjeta',
+      sale.paymentMethod === 'cash' ? 'Efectivo' : sale.paymentMethod === 'card' ? 'Tarjeta' : 'Invitación',
       sale.totalWithoutVat.toFixed(2),
       vatAmount.toFixed(2),
       sale.totalWithVat.toFixed(2),

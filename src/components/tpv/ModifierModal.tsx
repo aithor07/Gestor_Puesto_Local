@@ -4,6 +4,7 @@ import {
   StyleSheet,
   ScrollView,
   Pressable,
+  useWindowDimensions,
 } from 'react-native';
 import {
   Modal,
@@ -19,8 +20,10 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { db } from '@/src/db/client';
 import {
   modifiers as modifiersTable,
+  productModifiers,
 } from '@/src/db/schema';
 import type { Product, Modifier, OrderModifier } from '@/src/db/schema';
+import { eq, inArray, and } from 'drizzle-orm';
 
 type ModifierModalProps = {
   visible: boolean;
@@ -41,27 +44,41 @@ export function ModifierModal({
   onConfirm,
 }: ModifierModalProps) {
   const theme = useTheme();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const isPhone = screenWidth < 600;
   const [availableModifiers, setAvailableModifiers] = useState<Modifier[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [loading, setLoading] = useState(false);
 
-  // ── Cargar modificadores disponibles ──
+  // ── Cargar modificadores disponibles para este producto ──
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || !product) return;
+
+    const currentProduct = product;
 
     async function loadModifiers() {
       setLoading(true);
       try {
-        console.log('[ModifierModal] Loading modifiers, visible:', visible);
-        
-        // Cargar todos los modificadores sin filtro para debug
-        const allMods = await db
+        // Obtener los modifierIds vinculados a este producto
+        const linked = await db
+          .select()
+          .from(productModifiers)
+          .where(eq(productModifiers.productId, currentProduct.id));
+
+        if (linked.length === 0) {
+          setAvailableModifiers([]);
+          setLoading(false);
+          return;
+        }
+
+        const modIds = linked.map((pm) => pm.modifierId);
+        const mods = await db
           .select()
           .from(modifiersTable)
+          .where(and(eq(modifiersTable.isActive, true), inArray(modifiersTable.id, modIds)))
           .orderBy(modifiersTable.name);
-        
-        console.log('[ModifierModal] All modifiers in DB:', allMods.length, allMods);
-        setAvailableModifiers(allMods);
+
+        setAvailableModifiers(mods);
       } catch (error) {
         console.error('[ModifierModal] Error al cargar modificadores:', error);
         setAvailableModifiers([]);
@@ -71,7 +88,7 @@ export function ModifierModal({
 
     setSelectedIds(new Set());
     loadModifiers();
-  }, [visible]);
+  }, [visible, product]);
 
   // ── Toggle selección ──
   function toggleModifier(modId: number) {
@@ -131,6 +148,7 @@ export function ModifierModal({
         contentContainerStyle={[
           styles.modal,
           { backgroundColor: theme.colors.surface },
+          isPhone && { margin: 10, maxHeight: '90%' },
         ]}
       >
         {/* Header */}
@@ -161,8 +179,8 @@ export function ModifierModal({
 
         <Divider />
 
-        {/* Lista de modificadores */}
-        <ScrollView style={{ maxHeight: 300 }} contentContainerStyle={{ padding: 16, gap: 8 }}>
+        {/* Lista de modificadores agrupados */}
+        <ScrollView style={{ maxHeight: isPhone ? screenHeight * 0.35 : 300 }} contentContainerStyle={{ padding: isPhone ? 12 : 16, gap: 16 }}>
           {loading && (
             <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant, textAlign: 'center' }}>
               Cargando extras...
@@ -173,46 +191,84 @@ export function ModifierModal({
               No hay extras disponibles
             </Text>
           )}
-          {!loading && availableModifiers.length > 0 && (
-            <View style={{ gap: 8 }}>
-              {availableModifiers.map((mod) => {
-                const isSelected = selectedIds.has(mod.id);
-                return (
-                  <Pressable
-                    key={mod.id}
-                    onPress={() => toggleModifier(mod.id)}
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      paddingHorizontal: 16,
-                      paddingVertical: 14,
-                      borderRadius: 12,
-                      backgroundColor: isSelected ? '#E8DEF8' : '#F3EDF7',
-                    }}
+          {!loading && availableModifiers.length > 0 && (() => {
+            // Agrupar modificadores por grupo
+            const groups = new Map<string, Modifier[]>();
+            for (const mod of availableModifiers) {
+              const group = mod.group || 'Extra';
+              const existing = groups.get(group) || [];
+              existing.push(mod);
+              groups.set(group, existing);
+            }
+
+            return Array.from(groups.entries()).map(([groupName, groupMods]) => (
+              <View key={groupName} style={{ gap: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <MaterialCommunityIcons
+                    name={getGroupIcon(groupName) as any}
+                    size={18}
+                    color={theme.colors.primary}
+                  />
+                  <Text
+                    variant="labelLarge"
+                    style={{ color: theme.colors.primary, fontWeight: '700' }}
                   >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      {isSelected && (
-                        <MaterialCommunityIcons
-                          name="check-circle"
-                          size={20}
-                          color="#6750A4"
-                        />
+                    {groupName}
+                  </Text>
+                </View>
+                {groupMods.map((mod) => {
+                  const isSelected = selectedIds.has(mod.id);
+                  return (
+                    <Pressable
+                      key={mod.id}
+                      onPress={() => toggleModifier(mod.id)}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        paddingHorizontal: 16,
+                        paddingVertical: 14,
+                        borderRadius: 12,
+                        backgroundColor: isSelected
+                          ? theme.colors.primaryContainer
+                          : theme.colors.surfaceVariant,
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        {isSelected && (
+                          <MaterialCommunityIcons
+                            name="check-circle"
+                            size={20}
+                            color={theme.colors.primary}
+                          />
+                        )}
+                        <Text
+                          style={{
+                            fontSize: 16,
+                            color: theme.colors.onSurface,
+                            fontWeight: isSelected ? '700' : '400',
+                          }}
+                        >
+                          {mod.name}
+                        </Text>
+                      </View>
+                      {mod.price > 0 && (
+                        <Text
+                          style={{
+                            fontSize: 14,
+                            color: theme.colors.primary,
+                            fontWeight: '700',
+                          }}
+                        >
+                          +{mod.price.toFixed(2)} €
+                        </Text>
                       )}
-                      <Text style={{ fontSize: 16, color: '#1C1B1F', fontWeight: isSelected ? '700' : '400' }}>
-                        {mod.name}
-                      </Text>
-                    </View>
-                    {mod.price > 0 && (
-                      <Text style={{ fontSize: 14, color: '#6750A4', fontWeight: '700' }}>
-                        +{mod.price.toFixed(2)} €
-                      </Text>
-                    )}
-                  </Pressable>
-                );
-              })}
-            </View>
-          )}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ));
+          })()}
         </ScrollView>
 
         <Divider />
@@ -242,7 +298,7 @@ export function ModifierModal({
             )}
           </View>
 
-          <View style={styles.footerActions}>
+          <View style={[styles.footerActions, isPhone && styles.footerActionsPhone]}>
             <Button
               mode="text"
               onPress={() => {
@@ -304,6 +360,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'flex-end',
     gap: 8,
+  },
+  footerActionsPhone: {
+    flexDirection: 'column',
   },
   confirmButton: {
     borderRadius: 20,

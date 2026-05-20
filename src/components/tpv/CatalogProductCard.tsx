@@ -4,6 +4,8 @@ import { Text, useTheme, Badge } from 'react-native-paper';
 import { Image } from 'expo-image';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import type { Product } from '@/src/db/schema';
+import { useResponsive } from '@/src/hooks/useResponsive';
+import { useCartStore } from '@/src/store/cartStore';
 
 type CatalogProductCardProps = {
   product: Product;
@@ -21,7 +23,15 @@ export function CatalogProductCard({
   onPress,
 }: CatalogProductCardProps) {
   const theme = useTheme();
-  const isOutOfStock = product.stock <= 0;
+  const { isPhone, pick } = useResponsive();
+  
+  const qtyInCart = useCartStore((s) =>
+    s.items.reduce((sum, i) => i.productId === product.id ? sum + i.quantity : sum, 0)
+  );
+
+  const isBaseOutOfStock = product.stock <= 0;
+  const isMaxedOut = !isBaseOutOfStock && qtyInCart >= product.stock;
+  const isOutOfStock = isBaseOutOfStock || isMaxedOut;
   const isLowStock = product.stock > 0 && product.stock <= 10;
 
   const borderColor = isOutOfStock
@@ -41,12 +51,14 @@ export function CatalogProductCard({
           borderWidth: isLowStock || isOutOfStock ? 2.5 : 1.5,
           opacity: isOutOfStock ? 0.5 : 1,
           transform: [{ scale: pressed && !isOutOfStock ? 0.96 : 1 }],
+          minWidth: isPhone ? 100 : 140,
+          maxWidth: isPhone ? 180 : 220,
         },
       ]}
       disabled={isOutOfStock}
     >
       {/* Imagen */}
-      <View style={styles.imageContainer}>
+      <View style={[styles.imageContainer, isPhone && styles.imageContainerPhone]}>
         {product.imageUri ? (
           <Image
             source={{ uri: product.imageUri }}
@@ -65,7 +77,7 @@ export function CatalogProductCard({
               },
             ]}
           >
-            <Text style={{ fontSize: 28 }}>🍽️</Text>
+            <Text style={{ fontSize: isPhone ? 22 : 28 }}>🍽️</Text>
           </View>
         )}
 
@@ -81,12 +93,18 @@ export function CatalogProductCard({
           </View>
         )}
 
-        {/* Overlay agotado */}
+        {/* Overlay agotado / límite */}
         {isOutOfStock && (
           <View style={styles.outOfStockOverlay}>
             <View style={styles.outOfStockContent}>
-              <MaterialCommunityIcons name="close-circle" size={28} color="#FFF" />
-              <Text style={styles.outOfStockText}>Agotado</Text>
+              <MaterialCommunityIcons 
+                name={isMaxedOut ? 'alert-circle' : 'close-circle'} 
+                size={28} 
+                color="#FFF" 
+              />
+              <Text style={styles.outOfStockText}>
+                {isMaxedOut ? 'Límite' : 'Agotado'}
+              </Text>
             </View>
           </View>
         )}
@@ -109,16 +127,16 @@ export function CatalogProductCard({
       </View>
 
       {/* Info */}
-      <View style={styles.info}>
+      <View style={[styles.info, isPhone && styles.infoPhone]}>
         <Text
-          variant="bodyMedium"
+          variant={isPhone ? 'bodySmall' : 'bodyMedium'}
           numberOfLines={2}
-          style={[styles.name, { color: theme.colors.onSurface }]}
+          style={[styles.name, { color: theme.colors.onSurface }, isPhone && styles.namePhone]}
         >
           {product.name}
         </Text>
         <Text
-          variant="titleMedium"
+          variant={isPhone ? 'bodyLarge' : 'titleMedium'}
           style={[styles.price, { color: theme.colors.primary }]}
         >
           {product.basePrice.toFixed(2)} €
@@ -137,20 +155,21 @@ export function CatalogProductCard({
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 14,
+    borderRadius: 12,
     borderWidth: 1.5,
     overflow: 'hidden',
     flex: 1,
-    margin: 4,
-    minWidth: 140,
-    maxWidth: 200,
-    minHeight: 180,
+    margin: 3,
+    minHeight: 150,
   },
   imageContainer: {
     width: '100%',
     height: 110,
     position: 'relative',
     overflow: 'hidden',
+  },
+  imageContainerPhone: {
+    height: 80,
   },
   image: {
     width: '100%',
@@ -215,14 +234,23 @@ const styles = StyleSheet.create({
     padding: 3,
   },
   info: {
-    padding: 10,
-    paddingTop: 8,
-    gap: 4,
+    padding: 8,
+    paddingTop: 6,
+    gap: 3,
+  },
+  infoPhone: {
+    padding: 6,
+    paddingTop: 4,
+    gap: 2,
   },
   name: {
     fontWeight: '600',
     lineHeight: 18,
     minHeight: 36,
+  },
+  namePhone: {
+    lineHeight: 15,
+    minHeight: 30,
   },
   price: {
     fontWeight: '800',

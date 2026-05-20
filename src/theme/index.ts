@@ -193,6 +193,9 @@ export const categoryColors: Record<string, string> = {
   Crepes: '#F4A261',
   Helados: '#90CAF9',
   Batidos: '#CE93D8',
+  Bebidas: '#64B5F6',
+  Sandwiches: '#A5D6A7',
+  Otros: '#B0BEC5',
   Extras: '#A5D6A7',
 };
 

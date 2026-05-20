@@ -87,13 +87,25 @@ export function ProductFormModal({
     setIsSaving(false);
   }
 
-  // ── Guardar imagen de forma persistente ──
+  // ── Guardar imagen de forma persistente (comprimida) ──
   async function saveImagePersistently(uri: string): Promise<string> {
     try {
+      // Delete old image if editing and replacing
+      if (editProduct?.imageUri) {
+        try {
+          const oldFile = new File(editProduct.imageUri);
+          if (oldFile.exists) {
+            oldFile.delete();
+          }
+        } catch {
+          // Old file may already be gone, ignore
+        }
+      }
+
       const fileName = `product_${Date.now()}.jpg`;
-      const sourceFile = new File(uri);
       const destFile = new File(Paths.document, fileName);
-      sourceFile.copy(destFile);
+      const srcFile = new File(uri);
+      srcFile.copy(destFile);
       return destFile.uri;
     } catch (error) {
       console.warn('[ProductForm] Error al copiar imagen, usando URI original:', error);
@@ -111,9 +123,9 @@ export function ProductFormModal({
 
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
-      allowsEditing: false,
+      allowsEditing: true,
       aspect: [1, 1],
-      quality: 0.8,
+      quality: 0.5,
     });
 
     if (!result.canceled && result.assets[0]) {
@@ -131,9 +143,9 @@ export function ProductFormModal({
     }
 
     const result = await ImagePicker.launchCameraAsync({
-      allowsEditing: false,
+      allowsEditing: true,
       aspect: [1, 1],
-      quality: 0.8,
+      quality: 0.5,
     });
 
     if (!result.canceled && result.assets[0]) {
@@ -181,8 +193,9 @@ export function ProductFormModal({
     onDismiss();
   }
 
-  const { height: windowHeight } = useWindowDimensions();
-  const modalMaxHeight = windowHeight * 0.85;
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const isPhone = windowWidth < 600;
+  const modalMaxHeight = windowHeight * (isPhone ? 0.92 : 0.85);
 
   return (
     <Portal>
@@ -195,6 +208,7 @@ export function ProductFormModal({
             backgroundColor: theme.colors.surface,
             maxHeight: modalMaxHeight,
           },
+          isPhone && styles.modalPhone,
         ]}
       >
           {/* Header */}
@@ -225,9 +239,9 @@ export function ProductFormModal({
             <View style={styles.imageSection}>
               {imageUri ? (
                 <Pressable onPress={pickFromGallery} style={styles.imagePreviewContainer}>
-                  <Image
+            <Image
                     source={{ uri: imageUri }}
-                    style={styles.imagePreview}
+                    style={[styles.imagePreview, isPhone && styles.imagePreviewPhone]}
                     contentFit="cover"
                     transition={200}
                   />
@@ -240,6 +254,7 @@ export function ProductFormModal({
                   style={[
                     styles.imagePlaceholder,
                     { backgroundColor: theme.colors.surfaceVariant },
+                    isPhone && styles.imagePlaceholderPhone,
                   ]}
                 >
                   <MaterialCommunityIcons
@@ -495,6 +510,10 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     overflow: 'hidden',
   },
+  modalPhone: {
+    margin: 8,
+    borderRadius: 16,
+  },
   scrollView: {
     flexShrink: 1, // allow it to shrink inside the modal container
   },
@@ -527,6 +546,11 @@ const styles = StyleSheet.create({
     height: 140,
     borderRadius: 16,
   },
+  imagePreviewPhone: {
+    width: 100,
+    height: 100,
+    borderRadius: 12,
+  },
   imageEditOverlay: {
     position: 'absolute',
     bottom: 4,
@@ -541,6 +565,11 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  imagePlaceholderPhone: {
+    width: 100,
+    height: 100,
+    borderRadius: 12,
   },
   imageButtons: {
     flexDirection: 'row',

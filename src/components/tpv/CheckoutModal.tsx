@@ -5,9 +5,11 @@ import {
   ScrollView,
   Pressable,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 import {
   Modal,
+  Portal,
   Text,
   useTheme,
   Button,
@@ -163,8 +165,12 @@ export function CheckoutModal({
   isConfirming,
 }: CheckoutModalProps) {
   const theme = useTheme();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const isPhone = screenWidth < 600;
   const [amountGiven, setAmountGiven] = useState<string>('');
   const [customerAllergies, setCustomerAllergies] = useState('');
+
+  const modalHeight = screenHeight * (isPhone ? 0.85 : 0.8);
 
   const allergyMatches = useMemo(
     () => findAllergyMatches(customerAllergies, cartItems, allProducts, allModifiers),
@@ -205,319 +211,325 @@ export function CheckoutModal({
   const canConfirm = paymentMethod === 'card' || paymentMethod === 'free' || amountGivenNum >= total;
 
   return (
-    <Modal
-      visible={visible}
-      onDismiss={handleDismiss}
-      contentContainerStyle={[
-        styles.modalContainer,
-        { backgroundColor: theme.colors.surface },
-      ]}
-    >
-      {/* Header */}
-      <View style={styles.header}>
-        <MaterialCommunityIcons
-          name="cash-register"
-          size={28}
-          color={theme.colors.primary}
-        />
-        <Text
-          variant="headlineSmall"
-          style={{ color: theme.colors.onSurface, fontWeight: '800' }}
-        >
-          Cobrar Pedido
-        </Text>
-      </View>
+    <Portal>
+      <Modal
+        visible={visible}
+        onDismiss={handleDismiss}
+        contentContainerStyle={[
+          styles.modalContainer,
+          { 
+            backgroundColor: theme.colors.surface,
+            height: modalHeight,
+          },
+        ]}
+      >
+        <View style={styles.header}>
+          <MaterialCommunityIcons
+            name="cash-register"
+            size={28}
+            color={theme.colors.primary}
+          />
+          <Text
+            variant="headlineSmall"
+            style={{ color: theme.colors.onSurface, fontWeight: '800' }}
+          >
+            Cobrar Pedido
+          </Text>
+        </View>
 
-      {/* Total destacado */}
-      <View style={[styles.totalBanner, { backgroundColor: paymentMethod === 'free' ? '#FFCDD2' : theme.colors.primaryContainer }]}>
-        <Text
-          variant="labelLarge"
-          style={{ color: paymentMethod === 'free' ? '#D32F2F' : theme.colors.onPrimaryContainer, fontWeight: '600' }}
-        >
-          {paymentMethod === 'free' ? 'INVITACIÓN' : 'TOTAL A COBRAR'}
-        </Text>
-        <Text
-          variant="displaySmall"
-          style={{ color: paymentMethod === 'free' ? '#D32F2F' : theme.colors.primary, fontWeight: '900' }}
-        >
-          {paymentMethod === 'free' ? 'GRATIS' : `${total.toFixed(2)} €`}
-        </Text>
-      </View>
+        <View style={[styles.totalBanner, { backgroundColor: paymentMethod === 'free' ? '#FFCDD2' : theme.colors.primaryContainer }]}>
+          <Text
+            variant="labelLarge"
+            style={{ color: paymentMethod === 'free' ? '#D32F2F' : theme.colors.onPrimaryContainer, fontWeight: '600' }}
+          >
+            {paymentMethod === 'free' ? 'INVITACIÓN' : 'TOTAL A COBRAR'}
+          </Text>
+          <Text
+            variant="displaySmall"
+            style={{ color: paymentMethod === 'free' ? '#D32F2F' : theme.colors.primary, fontWeight: '900' }}
+          >
+            {paymentMethod === 'free' ? 'GRATIS' : `${total.toFixed(2)} €`}
+          </Text>
+        </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-        {/* Método de pago */}
-        <Text
-          variant="titleMedium"
-          style={{ color: theme.colors.onSurface, fontWeight: '700', marginBottom: 8 }}
+        <ScrollView
+          style={styles.scrollView}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.scrollContent}
         >
-          Método de pago
-        </Text>
-        <SegmentedButtons
-          value={paymentMethod}
-          onValueChange={(v) => onPaymentMethodChange(v as PaymentMethod)}
-          density="high"
-          buttons={[
-            {
-              value: 'cash',
-              label: 'Efectivo',
-              icon: 'cash',
-            },
-            {
-              value: 'card',
-              label: 'Tarjeta',
-              icon: 'credit-card',
-            },
-            {
-              value: 'free',
-              label: 'Invitación',
-              icon: 'gift',
-            },
-          ]}
-          style={styles.segmentedButton}
-        />
-
-        {/* Nombre del cliente (opcional) */}
-        <Text
-          variant="titleMedium"
-          style={{ color: theme.colors.onSurface, fontWeight: '700', marginBottom: 8, marginTop: 16 }}
-        >
-          Cliente (opcional)
-        </Text>
-        <TextInput
-          value={customerName}
-          onChangeText={onCustomerNameChange}
-          placeholder="Nombre o nº ticket..."
-          mode="outlined"
-          left={<TextInput.Icon icon="account" />}
-          style={styles.input}
-          outlineColor={theme.colors.outline}
-          activeOutlineColor={theme.colors.primary}
-        />
-
-        {/* Alergias del cliente */}
-        <Text
-          variant="titleMedium"
-          style={{ color: theme.colors.onSurface, fontWeight: '700', marginBottom: 8, marginTop: 16 }}
-        >
-          Alergias del cliente
-        </Text>
-        <TextInput
-          value={customerAllergies}
-          onChangeText={setCustomerAllergies}
-          placeholder="Ej: Gluten, Leche, Cacahuetes..."
-          mode="outlined"
-          left={<TextInput.Icon icon="allergy" />}
-          style={styles.input}
-          outlineColor={theme.colors.outline}
-          activeOutlineColor={allergyMatches.length > 0 ? '#D32F2F' : theme.colors.primary}
-          right={
-            customerAllergies ? (
-              <TextInput.Icon
-                icon="close-circle"
-                onPress={() => setCustomerAllergies('')}
-              />
-            ) : undefined
-          }
-        />
-
-        {/* Alerta de alérgenos */}
-        {allergyMatches.length > 0 && (
-          <View style={[styles.allergyWarning, { backgroundColor: theme.colors.errorContainer }]}>
-            <MaterialCommunityIcons
-              name="alert-circle"
-              size={24}
-              color={theme.colors.onErrorContainer}
+            {/* Método de pago */}
+            <Text
+              variant="titleMedium"
+              style={{ color: theme.colors.onSurface, fontWeight: '700', marginBottom: 8 }}
+            >
+              Método de pago
+            </Text>
+            <SegmentedButtons
+              value={paymentMethod}
+              onValueChange={(v) => onPaymentMethodChange(v as PaymentMethod)}
+              density="high"
+              buttons={[
+                {
+                  value: 'cash',
+                  label: 'Efectivo',
+                  icon: 'cash',
+                },
+                {
+                  value: 'card',
+                  label: 'Tarjeta',
+                  icon: 'credit-card',
+                },
+                {
+                  value: 'free',
+                  label: 'Invitación',
+                  icon: 'gift',
+                },
+              ]}
+              style={styles.segmentedButton}
             />
-            <View style={styles.allergyWarningContent}>
-              <Text
-                variant="labelLarge"
-                style={{ color: theme.colors.onErrorContainer, fontWeight: '800' }}
-              >
-                ⚠️ ALERTA DE ALÉRGENOS
-              </Text>
-              {allergyMatches.map((match, idx) => (
-                <View key={idx} style={styles.allergyItem}>
-                  <Text
-                    variant="bodyMedium"
-                    style={{ color: theme.colors.onErrorContainer, fontWeight: '700' }}
-                  >
-                    {match.itemName}
-                  </Text>
-                  <Text
-                    variant="bodySmall"
-                    style={{ color: theme.colors.onErrorContainer }}
-                  >
-                    Contiene: {match.matchedAllergens.join(', ')}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          </View>
-        )}
 
-        {/* Calculadora de cambio (solo efectivo) */}
-        {paymentMethod === 'cash' && (
-          <>
+            {/* Nombre del cliente (opcional) */}
             <Text
               variant="titleMedium"
               style={{ color: theme.colors.onSurface, fontWeight: '700', marginBottom: 8, marginTop: 16 }}
             >
-              ¿Cuánto te entrega el cliente?
+              Cliente (opcional)
             </Text>
-
-            {/* Botones rápidos de billetes */}
-            <View style={styles.quickAmountsRow}>
-            <Pressable
-              onPress={handleExactAmount}
-              style={[
-                styles.quickAmountButton,
-                {
-                  backgroundColor: pressedQuickAmount === -1
-                    ? theme.colors.primary
-                    : theme.colors.surfaceVariant,
-                  borderColor: theme.colors.outline,
-                },
-              ]}
-            >
-              <Text
-                variant="labelMedium"
-                style={{
-                  color: pressedQuickAmount === -1 ? theme.colors.onPrimary : theme.colors.onSurfaceVariant,
-                  fontWeight: '700',
-                }}
-              >
-                Exacto
-              </Text>
-            </Pressable>
-            {QUICK_CASH_AMOUNTS.map((amount) => (
-              <Pressable
-                key={amount}
-                onPress={() => handleQuickAmount(amount)}
-                style={[
-                  styles.quickAmountButton,
-                  {
-                    backgroundColor: pressedQuickAmount === amount
-                      ? theme.colors.primary
-                      : theme.colors.surfaceVariant,
-                    borderColor: theme.colors.outline,
-                  },
-                ]}
-              >
-                <Text
-                  variant="labelLarge"
-                  style={{
-                    color: pressedQuickAmount === amount ? theme.colors.onPrimary : theme.colors.onSurfaceVariant,
-                    fontWeight: '700',
-                  }}
-                >
-                  {amount}€
-                </Text>
-              </Pressable>
-            ))}
-            </View>
-
-            {/* Input manual */}
             <TextInput
-              value={amountGiven}
-              onChangeText={setAmountGiven}
-              placeholder="0.00"
+              value={customerName}
+              onChangeText={onCustomerNameChange}
+              placeholder="Nombre o nº ticket..."
               mode="outlined"
-              keyboardType="decimal-pad"
-              left={<TextInput.Icon icon="cash" />}
-              right={<TextInput.Affix text="€" />}
-              style={[styles.input, styles.amountInput]}
+              left={<TextInput.Icon icon="account" />}
+              style={styles.input}
               outlineColor={theme.colors.outline}
               activeOutlineColor={theme.colors.primary}
             />
 
-            {/* Resultado del cambio */}
-            {amountGivenNum > 0 && (
-              <View
-                style={[
-                  styles.changeBanner,
-                  {
-                    backgroundColor: amountGivenNum >= total
-                      ? theme.colors.tertiaryContainer
-                      : theme.colors.errorContainer,
-                  },
-                ]}
-              >
+            {/* Alergias del cliente */}
+            <Text
+              variant="titleMedium"
+              style={{ color: theme.colors.onSurface, fontWeight: '700', marginBottom: 8, marginTop: 16 }}
+            >
+              Alergias del cliente
+            </Text>
+            <TextInput
+              value={customerAllergies}
+              onChangeText={setCustomerAllergies}
+              placeholder="Ej: Gluten, Leche, Cacahuetes..."
+              mode="outlined"
+              left={<TextInput.Icon icon="allergy" />}
+              style={styles.input}
+              outlineColor={theme.colors.outline}
+              activeOutlineColor={allergyMatches.length > 0 ? '#D32F2F' : theme.colors.primary}
+              right={
+                customerAllergies ? (
+                  <TextInput.Icon
+                    icon="close-circle"
+                    onPress={() => setCustomerAllergies('')}
+                  />
+                ) : undefined
+              }
+            />
+
+            {/* Alerta de alérgenos */}
+            {allergyMatches.length > 0 && (
+              <View style={[styles.allergyWarning, { backgroundColor: theme.colors.errorContainer }]}>
                 <MaterialCommunityIcons
-                  name={amountGivenNum >= total ? 'check-circle' : 'alert-circle'}
+                  name="alert-circle"
                   size={24}
-                  color={amountGivenNum >= total
-                    ? theme.colors.onTertiaryContainer
-                    : theme.colors.onErrorContainer}
+                  color={theme.colors.onErrorContainer}
                 />
-                <View style={styles.changeTexts}>
+                <View style={styles.allergyWarningContent}>
                   <Text
-                    variant="bodyMedium"
-                    style={{
-                      color: amountGivenNum >= total
-                        ? theme.colors.onTertiaryContainer
-                        : theme.colors.onErrorContainer,
-                    }}
+                    variant="labelLarge"
+                    style={{ color: theme.colors.onErrorContainer, fontWeight: '800' }}
                   >
-                    {amountGivenNum >= total ? 'Cambio a devolver' : 'Falta por pagar'}
+                    ⚠️ ALERTA DE ALÉRGENOS
                   </Text>
-                  <Text
-                    variant="headlineSmall"
-                    style={{
-                      color: amountGivenNum >= total
-                        ? theme.colors.onTertiaryContainer
-                        : theme.colors.onErrorContainer,
-                      fontWeight: '800',
-                    }}
-                  >
-                    {amountGivenNum >= total
-                      ? `${change.toFixed(2)} €`
-                      : `${(total - amountGivenNum).toFixed(2)} €`}
-                  </Text>
+                  {allergyMatches.map((match, idx) => (
+                    <View key={idx} style={styles.allergyItem}>
+                      <Text
+                        variant="bodyMedium"
+                        style={{ color: theme.colors.onErrorContainer, fontWeight: '700' }}
+                      >
+                        {match.itemName}
+                      </Text>
+                      <Text
+                        variant="bodySmall"
+                        style={{ color: theme.colors.onErrorContainer }}
+                      >
+                        Contiene: {match.matchedAllergens.join(', ')}
+                      </Text>
+                    </View>
+                  ))}
                 </View>
               </View>
             )}
-          </>
-        )}
-      </ScrollView>
 
-      <Divider />
+            {/* Calculadora de cambio (solo efectivo) */}
+            {paymentMethod === 'cash' && (
+              <>
+                <Text
+                  variant="titleMedium"
+                  style={{ color: theme.colors.onSurface, fontWeight: '700', marginBottom: 8, marginTop: 16 }}
+                >
+                  ¿Cuánto te entrega el cliente?
+                </Text>
 
-      {/* Footer con botones */}
-      <View style={styles.footer}>
-        <Button
-          mode="outlined"
-          onPress={handleDismiss}
-          style={[styles.footerButton, { borderColor: theme.colors.outline }]}
-          labelStyle={{ fontWeight: '700' }}
-          contentStyle={{ height: 52 }}
-        >
-          Cancelar
-        </Button>
-        <Button
-          mode="contained"
-          onPress={handleConfirm}
-          disabled={!canConfirm || isConfirming}
-          loading={isConfirming}
-          icon="check-circle"
-          style={[
-            styles.footerButton,
-            {
-              backgroundColor: canConfirm ? theme.colors.primary : theme.colors.surfaceVariant,
-            },
-          ]}
-          labelStyle={{ fontWeight: '700', fontSize: 16 }}
-          contentStyle={{ height: 52 }}
-        >
-          {paymentMethod === 'free'
-            ? 'Confirmar Invitación'
-            : paymentMethod === 'cash' && amountGivenNum >= total
-              ? `Confirmar (cambio: ${change.toFixed(2)} €)`
-              : paymentMethod === 'card'
-                ? 'Confirmar Pago con Tarjeta'
-                : `Confirmar ${total.toFixed(2)} €`}
-        </Button>
-      </View>
-    </Modal>
+                {/* Botones rápidos de billetes */}
+                <View style={styles.quickAmountsRow}>
+                <Pressable
+                  onPress={handleExactAmount}
+                  style={[
+                    styles.quickAmountButton,
+                    {
+                      backgroundColor: pressedQuickAmount === -1
+                        ? theme.colors.primary
+                        : theme.colors.surfaceVariant,
+                      borderColor: theme.colors.outline,
+                    },
+                  ]}
+                >
+                  <Text
+                    variant="labelMedium"
+                    style={{
+                      color: pressedQuickAmount === -1 ? theme.colors.onPrimary : theme.colors.onSurfaceVariant,
+                      fontWeight: '700',
+                    }}
+                  >
+                    Exacto
+                  </Text>
+                </Pressable>
+                {QUICK_CASH_AMOUNTS.map((amount) => (
+                  <Pressable
+                    key={amount}
+                    onPress={() => handleQuickAmount(amount)}
+                    style={[
+                      styles.quickAmountButton,
+                      {
+                        backgroundColor: pressedQuickAmount === amount
+                          ? theme.colors.primary
+                          : theme.colors.surfaceVariant,
+                        borderColor: theme.colors.outline,
+                      },
+                    ]}
+                  >
+                    <Text
+                      variant="labelLarge"
+                      style={{
+                        color: pressedQuickAmount === amount ? theme.colors.onPrimary : theme.colors.onSurfaceVariant,
+                        fontWeight: '700',
+                      }}
+                    >
+                      {amount}€
+                    </Text>
+                  </Pressable>
+                ))}
+                </View>
+
+                {/* Input manual */}
+                <TextInput
+                  value={amountGiven}
+                  onChangeText={setAmountGiven}
+                  placeholder="0.00"
+                  mode="outlined"
+                  keyboardType="decimal-pad"
+                  left={<TextInput.Icon icon="cash" />}
+                  right={<TextInput.Affix text="€" />}
+                  style={[styles.input, styles.amountInput]}
+                  outlineColor={theme.colors.outline}
+                  activeOutlineColor={theme.colors.primary}
+                />
+
+                {/* Resultado del cambio */}
+                {amountGivenNum > 0 && (
+                  <View
+                    style={[
+                      styles.changeBanner,
+                      {
+                        backgroundColor: amountGivenNum >= total
+                          ? theme.colors.tertiaryContainer
+                          : theme.colors.errorContainer,
+                      },
+                    ]}
+                  >
+                    <MaterialCommunityIcons
+                      name={amountGivenNum >= total ? 'check-circle' : 'alert-circle'}
+                      size={24}
+                      color={amountGivenNum >= total
+                        ? theme.colors.onTertiaryContainer
+                        : theme.colors.onErrorContainer}
+                    />
+                    <View style={styles.changeTexts}>
+                      <Text
+                        variant="bodyMedium"
+                        style={{
+                          color: amountGivenNum >= total
+                            ? theme.colors.onTertiaryContainer
+                            : theme.colors.onErrorContainer,
+                        }}
+                      >
+                        {amountGivenNum >= total ? 'Cambio a devolver' : 'Falta por pagar'}
+                      </Text>
+                      <Text
+                        variant="headlineSmall"
+                        style={{
+                          color: amountGivenNum >= total
+                            ? theme.colors.onTertiaryContainer
+                            : theme.colors.onErrorContainer,
+                          fontWeight: '800',
+                        }}
+                      >
+                        {amountGivenNum >= total
+                          ? `${change.toFixed(2)} €`
+                          : `${(total - amountGivenNum).toFixed(2)} €`}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+              </>
+            )}
+
+          {/* Botones de confirmación */}
+          <Divider style={{ marginVertical: 16 }} />
+          <View style={[styles.footer, isPhone && styles.footerPhone]}>
+            <Button
+              mode="outlined"
+              onPress={handleDismiss}
+              style={[styles.footerButton, { borderColor: theme.colors.outline }]}
+              labelStyle={{ fontWeight: '700' }}
+              contentStyle={{ height: 48 }}
+            >
+              Cancelar
+            </Button>
+            <Button
+              mode="contained"
+              onPress={handleConfirm}
+              disabled={!canConfirm || isConfirming}
+              loading={isConfirming}
+              icon="check-circle"
+              style={[
+                styles.footerButton,
+                {
+                  backgroundColor: canConfirm ? theme.colors.primary : theme.colors.surfaceVariant,
+                },
+              ]}
+              labelStyle={{ fontWeight: '700', fontSize: isPhone ? 13 : 16 }}
+              contentStyle={{ height: 48 }}
+            >
+              {paymentMethod === 'free'
+                ? 'Confirmar Invitación'
+                : paymentMethod === 'cash' && amountGivenNum >= total
+                  ? `Confirmar (${change.toFixed(2)} €)`
+                  : paymentMethod === 'card'
+                    ? 'Confirmar Tarjeta'
+                    : `Confirmar ${total.toFixed(2)} €`}
+            </Button>
+          </View>
+        </ScrollView>
+      </Modal>
+    </Portal>
   );
 }
 
@@ -525,7 +537,7 @@ const styles = StyleSheet.create({
   modalContainer: {
     margin: 20,
     borderRadius: 20,
-    maxHeight: '85%',
+    overflow: 'hidden',
     ...Platform.select({
       ios: {
         shadowColor: '#000',
@@ -552,6 +564,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
   },
+  scrollView: {
+    flex: 1,
+  },
   scrollContent: {
     padding: 20,
     paddingTop: 16,
@@ -572,14 +587,14 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   quickAmountButton: {
-    minWidth: 56,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    minWidth: 48,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     borderRadius: 12,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 48,
+    minHeight: 44,
   },
   changeBanner: {
     flexDirection: 'row',
@@ -611,6 +626,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 12,
     padding: 16,
+  },
+  footerPhone: {
+    flexDirection: 'column',
+    gap: 8,
+    padding: 12,
   },
   footerButton: {
     flex: 1,

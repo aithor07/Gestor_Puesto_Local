@@ -4,6 +4,7 @@ import { and, gte, eq } from 'drizzle-orm';
 import { db } from '@/src/db/client';
 import { sales } from '@/src/db/schema';
 import type { Sale, OrderLineItem, OrderModifier } from '@/src/db/schema';
+import { getStartOfDay, toSQLiteDate, parseSQLiteDate } from '@/src/utils/dates';
 
 // ─────────────────────────────────────────────
 // Tipos
@@ -52,12 +53,6 @@ export type DashboardData = {
 // Helpers de fecha
 // ─────────────────────────────────────────────
 
-function getStartOfDay(date: Date): Date {
-  const d = new Date(date);
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
 function getStartDate(period: TimePeriod): Date {
   const now = new Date();
   switch (period) {
@@ -65,25 +60,24 @@ function getStartDate(period: TimePeriod): Date {
       return getStartOfDay(now);
     case 'weekly': {
       const d = getStartOfDay(now);
-      d.setDate(d.getDate() - 6); // Últimos 7 días
+      d.setDate(d.getDate() - 6);
       return d;
     }
     case 'monthly': {
       const d = getStartOfDay(now);
-      d.setDate(d.getDate() - 29); // Últimos 30 días
+      d.setDate(d.getDate() - 29);
       return d;
     }
   }
 }
 
-function toSQLiteDate(date: Date): string {
-  return date.toISOString().replace('T', ' ').replace('.000Z', '').replace('Z', '');
-}
-
 function formatDateKey(dateStr: string): string {
   try {
-    const d = new Date(dateStr);
-    return d.toISOString().split('T')[0]; // YYYY-MM-DD
+    const d = parseSQLiteDate(dateStr);
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
   } catch {
     return 'unknown';
   }
@@ -119,6 +113,9 @@ export function useDashboardData(period: TimePeriod): DashboardData {
       )
   );
 
+  // Track loading based on whether data is undefined (initial load)
+  const isLoading = allSales === undefined;
+
   // Calcular métricas derivadas
   return useMemo(() => {
     const salesData = allSales ?? [];
@@ -134,7 +131,7 @@ export function useDashboardData(period: TimePeriod): DashboardData {
         topProducts: [],
         topModifiers: [],
         revenueByDay: [],
-        isLoading: false,
+        isLoading,
       };
     }
 
@@ -227,7 +224,7 @@ export function useDashboardData(period: TimePeriod): DashboardData {
       topProducts,
       topModifiers,
       revenueByDay,
-      isLoading: false,
+      isLoading,
     };
-  }, [allSales]);
+  }, [allSales, isLoading]);
 }

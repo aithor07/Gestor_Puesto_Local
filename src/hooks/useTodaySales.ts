@@ -4,6 +4,7 @@ import { and, gte, eq } from 'drizzle-orm';
 import { db } from '@/src/db/client';
 import { sales } from '@/src/db/schema';
 import type { Sale } from '@/src/db/schema';
+import { getStartOfDay, toSQLiteDate } from '@/src/utils/dates';
 
 export type TodaySalesSummary = {
   totalRevenue: number;
@@ -16,16 +17,6 @@ export type TodaySalesSummary = {
   freeOrders: number;
   isLoading: boolean;
 };
-
-function getStartOfDay(date: Date): Date {
-  const d = new Date(date);
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
-function toSQLiteDate(date: Date): string {
-  return date.toISOString().replace('T', ' ').replace('.000Z', '').replace('Z', '');
-}
 
 /**
  * Hook que devuelve un resumen exclusivo de las ventas de hoy,

@@ -1,12 +1,20 @@
 import { Tabs } from 'expo-router';
 import React from 'react';
+import { useWindowDimensions } from 'react-native';
 import { useTheme } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { HapticTab } from '@/components/haptic-tab';
 
 export default function TabLayout() {
   const theme = useTheme();
+  const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const isPhone = width < 600;
+
+  const baseHeight = isPhone ? 56 : 64;
+  const basePaddingBottom = isPhone ? 6 : 8;
 
   return (
     <Tabs
@@ -18,12 +26,12 @@ export default function TabLayout() {
         tabBarStyle: {
           backgroundColor: theme.colors.surface,
           borderTopColor: theme.colors.outlineVariant,
-          height: 64,
-          paddingBottom: 8,
-          paddingTop: 4,
+          height: baseHeight + insets.bottom,
+          paddingBottom: basePaddingBottom + insets.bottom,
+          paddingTop: isPhone ? 2 : 4,
         },
         tabBarLabelStyle: {
-          fontSize: 12,
+          fontSize: isPhone ? 11 : 12,
           fontWeight: '600',
         },
       }}>

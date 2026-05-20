@@ -4,6 +4,7 @@ import {
   StyleSheet,
   FlatList,
   Pressable,
+  Alert,
 } from 'react-native';
 import {
   Text,
@@ -16,22 +17,26 @@ import {
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useCartStore } from '@/src/store/cartStore';
 import type { CartItem, DiscountType } from '@/src/store/cartStore';
+import type { Product } from '@/src/db/schema';
 
 type OrderPanelProps = {
   onConfirmOrder: () => void;
   isConfirming: boolean;
   total: number;
+  allProducts: Product[];
+  onShowWarning?: (msg: string) => void;
 };
 
 type OrderLineProps = {
   item: CartItem;
+  canIncrement: boolean;
   onRemove: (id: string) => void;
   onIncrement: (id: string) => void;
   onDecrement: (id: string) => void;
   onSetNote: (id: string, note: string) => void;
 };
 
-function OrderLineItem({ item, onRemove, onIncrement, onDecrement, onSetNote }: OrderLineProps) {
+function OrderLineItem({ item, canIncrement, onRemove, onIncrement, onDecrement, onSetNote }: OrderLineProps) {
   const theme = useTheme();
   const hasModifiers = item.modifiers.length > 0;
   const [showNote, setShowNote] = useState(!!item.notes);
@@ -163,21 +168,25 @@ function OrderLineItem({ item, onRemove, onIncrement, onDecrement, onSetNote }: 
             {item.quantity}
           </Text>
           <Pressable
-            onPress={() => onIncrement(item.cartItemId)}
+            onPress={() => canIncrement && onIncrement(item.cartItemId)}
+            disabled={!canIncrement}
             style={({ pressed }) => [
               styles.qtyButton,
               {
-                backgroundColor: pressed
+                backgroundColor: !canIncrement
+                  ? theme.colors.surfaceVariant
+                  : pressed
                   ? theme.colors.primary
                   : theme.colors.primaryContainer,
-                transform: [{ scale: pressed ? 0.9 : 1 }],
+                transform: [{ scale: pressed && canIncrement ? 0.9 : 1 }],
+                opacity: !canIncrement ? 0.5 : 1,
               },
             ]}
           >
             <MaterialCommunityIcons
               name="plus"
               size={20}
-              color={theme.colors.onPrimaryContainer}
+              color={!canIncrement ? theme.colors.onSurfaceVariant : theme.colors.onPrimaryContainer}
             />
           </Pressable>
         </View>
@@ -191,7 +200,7 @@ function OrderLineItem({ item, onRemove, onIncrement, onDecrement, onSetNote }: 
  * Incluye lista de items, controles de cantidad, resumen de precios
  * y botón de confirmar pedido.
  */
-export function OrderPanel({ onConfirmOrder, isConfirming, total }: OrderPanelProps) {
+export function OrderPanel({ onConfirmOrder, isConfirming, total, allProducts, onShowWarning }: OrderPanelProps) {
   const theme = useTheme();
   const items = useCartStore((s) => s.items);
   const vatRate = useCartStore((s) => s.vatRate);
@@ -220,12 +229,41 @@ export function OrderPanel({ onConfirmOrder, isConfirming, total }: OrderPanelPr
   const isEmpty = items.length === 0;
   const [customDiscountText, setCustomDiscountText] = useState('');
 
+  function handleIncrement(cartItemId: string) {
+    const currentItems = useCartStore.getState().items;
+    const item = currentItems.find((i) => i.cartItemId === cartItemId);
+    if (!item) return;
+
+    const product = allProducts.find((p) => p.id === item.productId);
+    if (!product) return;
+
+    const qtyInCart = currentItems
+      .filter((i) => i.productId === item.productId)
+      .reduce((sum, i) => sum + i.quantity, 0);
+
+    if (qtyInCart >= product.stock) {
+      if (onShowWarning) {
+        onShowWarning(`⚠️ Sin stock suficiente de ${product.name}`);
+      }
+      return;
+    }
+
+    incrementItem(cartItemId);
+  }
+
   function renderOrderLine({ item }: { item: CartItem }) {
+    const product = allProducts.find((p) => p.id === item.productId);
+    const qtyInCart = items
+      .filter((i) => i.productId === item.productId)
+      .reduce((sum, i) => sum + i.quantity, 0);
+    const canIncrement = product ? qtyInCart < product.stock : false;
+
     return (
       <OrderLineItem
         item={item}
+        canIncrement={canIncrement}
         onRemove={removeItem}
-        onIncrement={incrementItem}
+        onIncrement={handleIncrement}
         onDecrement={decrementItem}
         onSetNote={setNote}
       />
@@ -269,7 +307,16 @@ export function OrderPanel({ onConfirmOrder, isConfirming, total }: OrderPanelPr
         </View>
         {!isEmpty && (
           <Pressable
-            onPress={clearCart}
+            onPress={() => {
+              Alert.alert(
+                'Vaciar pedido',
+                '¿Eliminar todos los productos del pedido?',
+                [
+                  { text: 'Cancelar', style: 'cancel' },
+                  { text: 'Vaciar', style: 'destructive', onPress: clearCart },
+                ]
+              );
+            }}
             style={({ pressed }) => [
               styles.clearButton,
               {
@@ -312,263 +359,263 @@ export function OrderPanel({ onConfirmOrder, isConfirming, total }: OrderPanelPr
           </Text>
         </View>
       ) : (
-        <FlatList
-          data={items}
-          keyExtractor={(item) => item.cartItemId}
-          renderItem={renderOrderLine}
-          style={styles.list}
-          showsVerticalScrollIndicator={false}
-        />
-      )}
-
-      {/* Resumen de precios */}
-      {!isEmpty && (
         <>
-          <Divider />
+          <FlatList
+            data={items}
+            keyExtractor={(item) => item.cartItemId}
+            renderItem={renderOrderLine}
+            style={styles.list}
+            showsVerticalScrollIndicator={false}
+          />
 
-          {/* Descuentos */}
-          <View style={styles.discountSection}>
-            <Text
-              variant="labelLarge"
-              style={{ color: theme.colors.onSurfaceVariant, fontWeight: '600' }}
-            >
-              Descuento
-            </Text>
-            <View style={styles.discountButtons}>
-              <Pressable
-                onPress={() => setDiscount('percentage', 10)}
-                style={[
-                  styles.discountChip,
-                  {
-                    backgroundColor: discountType === 'percentage' && discountValue === 10
-                      ? theme.colors.primary
-                      : theme.colors.surfaceVariant,
-                  },
-                ]}
-              >
-                <Text
-                  variant="labelMedium"
-                  style={{
-                    color: discountType === 'percentage' && discountValue === 10
-                      ? theme.colors.onPrimary
-                      : theme.colors.onSurfaceVariant,
-                    fontWeight: '700',
-                  }}
-                >
-                  -10%
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setDiscount('percentage', 20)}
-                style={[
-                  styles.discountChip,
-                  {
-                    backgroundColor: discountType === 'percentage' && discountValue === 20
-                      ? theme.colors.primary
-                      : theme.colors.surfaceVariant,
-                  },
-                ]}
-              >
-                <Text
-                  variant="labelMedium"
-                  style={{
-                    color: discountType === 'percentage' && discountValue === 20
-                      ? theme.colors.onPrimary
-                      : theme.colors.onSurfaceVariant,
-                    fontWeight: '700',
-                  }}
-                >
-                  -20%
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setDiscount('percentage', 50)}
-                style={[
-                  styles.discountChip,
-                  {
-                    backgroundColor: discountType === 'percentage' && discountValue === 50
-                      ? theme.colors.primary
-                      : theme.colors.surfaceVariant,
-                  },
-                ]}
-              >
-                <Text
-                  variant="labelMedium"
-                  style={{
-                    color: discountType === 'percentage' && discountValue === 50
-                      ? theme.colors.onPrimary
-                      : theme.colors.onSurfaceVariant,
-                    fontWeight: '700',
-                  }}
-                >
-                  -50%
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setDiscount('free', 0)}
-                style={[
-                  styles.discountChip,
-                  {
-                    backgroundColor: discountType === 'free'
-                      ? '#D32F2F'
-                      : theme.colors.surfaceVariant,
-                  },
-                ]}
-              >
-                <Text
-                  variant="labelMedium"
-                  style={{
-                    color: discountType === 'free'
-                      ? '#FFF'
-                      : theme.colors.onSurfaceVariant,
-                    fontWeight: '700',
-                  }}
-                >
-                  Invitación
-                </Text>
-              </Pressable>
-            </View>
+          {/* Footer fijo: descuentos, resumen y botón cobrar */}
+          <View style={styles.footer}>
+            <Divider />
 
-            {/* Descuento personalizado en € */}
-            <View style={styles.customDiscountRow}>
-              <TextInput
-                value={customDiscountText}
-                onChangeText={(text) => {
-                  setCustomDiscountText(text);
-                  const val = parseFloat(text.replace(',', '.'));
-                  if (!isNaN(val) && val > 0) {
-                    setDiscount('fixed', val);
-                  }
-                }}
-                placeholder="-€2.00"
-                mode="outlined"
-                dense
-                keyboardType="decimal-pad"
-                style={styles.customDiscountInput}
-                outlineColor={theme.colors.outline}
-                activeOutlineColor={discountType === 'fixed' ? theme.colors.primary : theme.colors.outline}
-                left={<TextInput.Icon icon="minus-circle" />}
-                right={
-                  discountType === 'fixed' ? (
-                    <TextInput.Icon
-                      icon="close-circle"
-                      onPress={() => {
-                        clearDiscount();
-                        setCustomDiscountText('');
-                      }}
-                    />
-                  ) : undefined
-                }
-              />
-              {discountType !== 'none' && discountType !== 'fixed' && (
+            {/* Descuentos */}
+            <View style={styles.discountSection}>
+              <Text
+                variant="labelLarge"
+                style={{ color: theme.colors.onSurfaceVariant, fontWeight: '600' }}
+              >
+                Descuento
+              </Text>
+              <View style={styles.discountButtons}>
                 <Pressable
-                  onPress={() => {
-                    clearDiscount();
-                    setCustomDiscountText('');
-                  }}
-                  style={styles.clearDiscountBtn}
+                  onPress={() => setDiscount('percentage', 10)}
+                  style={[
+                    styles.discountChip,
+                    {
+                      backgroundColor: discountType === 'percentage' && discountValue === 10
+                        ? theme.colors.primary
+                        : theme.colors.surfaceVariant,
+                    },
+                  ]}
                 >
-                  <MaterialCommunityIcons
-                    name="close-circle"
-                    size={20}
-                    color={theme.colors.onSurfaceVariant}
-                  />
+                  <Text
+                    variant="labelMedium"
+                    style={{
+                      color: discountType === 'percentage' && discountValue === 10
+                        ? theme.colors.onPrimary
+                        : theme.colors.onSurfaceVariant,
+                      fontWeight: '700',
+                    }}
+                  >
+                    -10%
+                  </Text>
                 </Pressable>
+                <Pressable
+                  onPress={() => setDiscount('percentage', 20)}
+                  style={[
+                    styles.discountChip,
+                    {
+                      backgroundColor: discountType === 'percentage' && discountValue === 20
+                        ? theme.colors.primary
+                        : theme.colors.surfaceVariant,
+                    },
+                  ]}
+                >
+                  <Text
+                    variant="labelMedium"
+                    style={{
+                      color: discountType === 'percentage' && discountValue === 20
+                        ? theme.colors.onPrimary
+                        : theme.colors.onSurfaceVariant,
+                      fontWeight: '700',
+                    }}
+                  >
+                    -20%
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setDiscount('percentage', 50)}
+                  style={[
+                    styles.discountChip,
+                    {
+                      backgroundColor: discountType === 'percentage' && discountValue === 50
+                        ? theme.colors.primary
+                        : theme.colors.surfaceVariant,
+                    },
+                  ]}
+                >
+                  <Text
+                    variant="labelMedium"
+                    style={{
+                      color: discountType === 'percentage' && discountValue === 50
+                        ? theme.colors.onPrimary
+                        : theme.colors.onSurfaceVariant,
+                      fontWeight: '700',
+                    }}
+                  >
+                    -50%
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setDiscount('free', 0)}
+                  style={[
+                    styles.discountChip,
+                    {
+                      backgroundColor: discountType === 'free'
+                        ? '#D32F2F'
+                        : theme.colors.surfaceVariant,
+                    },
+                  ]}
+                >
+                  <Text
+                    variant="labelMedium"
+                    style={{
+                      color: discountType === 'free'
+                        ? '#FFF'
+                        : theme.colors.onSurfaceVariant,
+                      fontWeight: '700',
+                    }}
+                  >
+                    Invitación
+                  </Text>
+                </Pressable>
+              </View>
+
+              {/* Descuento personalizado en € */}
+              <View style={styles.customDiscountRow}>
+                <TextInput
+                  value={customDiscountText}
+                  onChangeText={(text) => {
+                    setCustomDiscountText(text);
+                    const val = parseFloat(text.replace(',', '.'));
+                    if (!isNaN(val) && val > 0) {
+                      setDiscount('fixed', val);
+                    }
+                  }}
+                  placeholder="-€2.00"
+                  mode="outlined"
+                  dense
+                  keyboardType="decimal-pad"
+                  style={styles.customDiscountInput}
+                  outlineColor={theme.colors.outline}
+                  activeOutlineColor={discountType === 'fixed' ? theme.colors.primary : theme.colors.outline}
+                  left={<TextInput.Icon icon="minus-circle" />}
+                  right={
+                    discountType === 'fixed' ? (
+                      <TextInput.Icon
+                        icon="close-circle"
+                        onPress={() => {
+                          clearDiscount();
+                          setCustomDiscountText('');
+                        }}
+                      />
+                    ) : undefined
+                  }
+                />
+                {discountType !== 'none' && discountType !== 'fixed' && (
+                  <Pressable
+                    onPress={() => {
+                      clearDiscount();
+                      setCustomDiscountText('');
+                    }}
+                    style={styles.clearDiscountBtn}
+                  >
+                    <MaterialCommunityIcons
+                      name="close-circle"
+                      size={20}
+                      color={theme.colors.onSurfaceVariant}
+                    />
+                  </Pressable>
+                )}
+              </View>
+
+              {discountType !== 'none' && (
+                <Text
+                  variant="labelSmall"
+                  style={{ color: theme.colors.primary, fontWeight: '600' }}
+                >
+                  Descuento aplicado: -{discountAmount.toFixed(2)} €
+                  {discountType === 'percentage' && ` (${discountValue}%)`}
+                  {discountType === 'free' && ' (100%)'}
+                </Text>
               )}
             </View>
 
-            {discountType !== 'none' && (
-              <Text
-                variant="labelSmall"
-                style={{ color: theme.colors.primary, fontWeight: '600' }}
-              >
-                Descuento aplicado: -{discountAmount.toFixed(2)} €
-                {discountType === 'percentage' && ` (${discountValue}%)`}
-                {discountType === 'free' && ' (100%)'}
-              </Text>
-            )}
-          </View>
-
-          <Divider />
-          <View style={styles.summary}>
-            <View style={styles.summaryRow}>
-              <Text
-                variant="bodyMedium"
-                style={{ color: theme.colors.onSurfaceVariant }}
-              >
-                Subtotal
-              </Text>
-              <Text
-                variant="bodyMedium"
-                style={{ color: theme.colors.onSurface }}
-              >
-                {subtotal.toFixed(2)} €
-              </Text>
-            </View>
-            {discountType !== 'none' && (
+            <Divider />
+            <View style={styles.summary}>
               <View style={styles.summaryRow}>
                 <Text
                   variant="bodyMedium"
-                  style={{ color: '#D32F2F', fontWeight: '600' }}
+                  style={{ color: theme.colors.onSurfaceVariant }}
                 >
-                  Descuento
+                  Subtotal (IVA incl.)
                 </Text>
                 <Text
                   variant="bodyMedium"
-                  style={{ color: '#D32F2F', fontWeight: '700' }}
+                  style={{ color: theme.colors.onSurface }}
                 >
-                  -{discountAmount.toFixed(2)} €
+                  {subtotal.toFixed(2)} €
                 </Text>
               </View>
-            )}
-            <View style={styles.summaryRow}>
-              <Text
-                variant="bodyMedium"
-                style={{ color: theme.colors.onSurfaceVariant }}
-              >
-                IVA ({vatRate}%)
-              </Text>
-              <Text
-                variant="bodyMedium"
-                style={{ color: theme.colors.onSurface }}
-              >
-                {vatAmount.toFixed(2)} €
-              </Text>
+              {discountType !== 'none' && (
+                <View style={styles.summaryRow}>
+                  <Text
+                    variant="bodyMedium"
+                    style={{ color: '#D32F2F', fontWeight: '600' }}
+                  >
+                    Descuento
+                  </Text>
+                  <Text
+                    variant="bodyMedium"
+                    style={{ color: '#D32F2F', fontWeight: '700' }}
+                  >
+                    -{discountAmount.toFixed(2)} €
+                  </Text>
+                </View>
+              )}
+              <View style={styles.summaryRow}>
+                <Text
+                  variant="bodyMedium"
+                  style={{ color: theme.colors.onSurfaceVariant }}
+                >
+                  IVA incluido ({vatRate}%)
+                </Text>
+                <Text
+                  variant="bodyMedium"
+                  style={{ color: theme.colors.onSurface }}
+                >
+                  {vatAmount.toFixed(2)} €
+                </Text>
+              </View>
+              <Divider style={{ marginVertical: 6 }} />
+              <View style={styles.summaryRow}>
+                <Text
+                  variant="titleLarge"
+                  style={{ color: theme.colors.onSurface, fontWeight: '800' }}
+                >
+                  TOTAL
+                </Text>
+                <Text
+                  variant="titleLarge"
+                  style={{ color: theme.colors.primary, fontWeight: '800' }}
+                >
+                  {calculatedTotal.toFixed(2)} €
+                </Text>
+              </View>
             </View>
-            <Divider style={{ marginVertical: 6 }} />
-            <View style={styles.summaryRow}>
-              <Text
-                variant="titleLarge"
-                style={{ color: theme.colors.onSurface, fontWeight: '800' }}
-              >
-                TOTAL
-              </Text>
-              <Text
-                variant="titleLarge"
-                style={{ color: theme.colors.primary, fontWeight: '800' }}
-              >
-                {calculatedTotal.toFixed(2)} €
-              </Text>
-            </View>
-          </View>
 
-          {/* Botón confirmar */}
-          <View style={styles.confirmContainer}>
-            <Button
-              mode="contained"
-              icon="cash-fast"
-              onPress={onConfirmOrder}
-              loading={isConfirming}
-              disabled={isConfirming}
-              style={[
-                styles.confirmButton,
-                { backgroundColor: theme.colors.primary },
-              ]}
-              labelStyle={styles.confirmLabel}
-              contentStyle={styles.confirmContent}
-            >
-              Cobrar {total.toFixed(2)} €
-            </Button>
+            {/* Botón confirmar */}
+            <View style={styles.confirmContainer}>
+              <Button
+                mode="contained"
+                icon="cash-fast"
+                onPress={onConfirmOrder}
+                loading={isConfirming}
+                disabled={isConfirming}
+                style={[
+                  styles.confirmButton,
+                  { backgroundColor: theme.colors.primary },
+                ]}
+                labelStyle={styles.confirmLabel}
+                contentStyle={styles.confirmContent}
+              >
+                Cobrar {total.toFixed(2)} €
+              </Button>
+            </View>
           </View>
         </>
       )}
@@ -579,6 +626,8 @@ export function OrderPanel({ onConfirmOrder, isConfirming, total }: OrderPanelPr
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    flexShrink: 1,
+    flexDirection: 'column',
     borderRadius: 16,
     overflow: 'hidden',
   },
@@ -618,6 +667,10 @@ const styles = StyleSheet.create({
   },
   list: {
     flex: 1,
+    flexShrink: 1,
+  },
+  footer: {
+    flexShrink: 0,
   },
   lineItem: {
     paddingHorizontal: 14,
@@ -724,10 +777,10 @@ const styles = StyleSheet.create({
     borderRadius: 14,
   },
   confirmContent: {
-    height: 56,
+    height: 50,
   },
   confirmLabel: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
   },
 });

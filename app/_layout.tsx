@@ -1,8 +1,10 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useColorScheme } from 'react-native';
+import { useColorScheme, useWindowDimensions } from 'react-native';
 import { PaperProvider } from 'react-native-paper';
 import { ThemeProvider } from '@react-navigation/native';
+import * as ScreenOrientation from 'expo-screen-orientation';
+import { useEffect } from 'react';
 import 'react-native-reanimated';
 
 import { DatabaseProvider } from '@/src/db';
@@ -49,6 +51,16 @@ export const unstable_settings = {
 
 export default function RootLayout() {
   const colorScheme = useColorScheme();
+  const { width } = useWindowDimensions();
+  const isPhone = width < 600;
+
+  useEffect(() => {
+    if (isPhone) {
+      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP);
+    } else {
+      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.ALL);
+    }
+  }, [isPhone]);
 
   return (
     <HighContrastProvider>

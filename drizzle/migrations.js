@@ -5,6 +5,8 @@ import m0000 from './0000_smart_valkyrie.sql';
 import m0001 from './0001_add_customer_name.sql';
 import m0002 from './0002_add_allergens.sql';
 import m0003 from './0003_add_is_voided.sql';
+import m0004 from './0004_unique_product_modifiers.sql';
+import m0005 from './0005_cascade_category.sql';
 
   export default {
     journal,
@@ -13,5 +15,7 @@ import m0003 from './0003_add_is_voided.sql';
       m0001,
       m0002,
       m0003,
+      m0004,
+      m0005,
     }
   }

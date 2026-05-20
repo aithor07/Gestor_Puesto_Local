@@ -3,8 +3,8 @@ import {
   View,
   StyleSheet,
   FlatList,
-  useWindowDimensions,
   Alert,
+  Pressable,
 } from 'react-native';
 import {
   Appbar,
@@ -12,12 +12,16 @@ import {
   useTheme,
   Snackbar,
 } from 'react-native-paper';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { eq } from 'drizzle-orm';
+import { eq, and, gte } from 'drizzle-orm';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { File, Paths } from 'expo-file-system';
+import { File, Paths, Directory } from 'expo-file-system';
 import { shareAsync } from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
+import JSZip from 'jszip';
+import * as LegacyFS from 'expo-file-system/legacy';
+import { getStartOfDay, toSQLiteDate } from '@/src/utils/dates';
 
 import { db } from '@/src/db/client';
 import { products, categories, sales, modifiers as modifiersTable, productModifiers } from '@/src/db/schema';
@@ -34,6 +38,7 @@ import {
   QuickKeysBar,
 } from '@/src/components/tpv';
 import { useKeepAwake } from 'expo-keep-awake';
+import { useResponsive } from '@/src/hooks/useResponsive';
 
 /**
  * Pantalla principal del TPV (Punto de Venta).
@@ -43,15 +48,17 @@ import { useKeepAwake } from 'expo-keep-awake';
 export default function TPVScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { isPhone, isTablet, pick } = useResponsive();
   const { isHighContrast, toggleHighContrast } = useHighContrast();
   const { isDark, toggleTheme } = useAppTheme();
 
   useKeepAwake();
 
-  // Determinar si estamos en modo tablet (pantalla ancha)
-  const isTablet = width >= 700;
-  const catalogColumns = isTablet ? 3 : 2;
+  // Columnas del catálogo según tamaño de pantalla
+  const catalogColumns = pick({ phone: 2, tablet: 3, largeTablet: 4 });
+
+  // Estado del panel de pedido móvil (colapsable)
+  const [showMobileOrder, setShowMobileOrder] = useState(false);
 
   // ── Estado de UI ──
   const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(null);
@@ -68,8 +75,6 @@ export default function TPVScreen() {
   const addItem = useCartStore((s) => s.addItem);
   const clearCart = useCartStore((s) => s.clearCart);
   const items = useCartStore((s) => s.items);
-  const getSubtotal = useCartStore((s) => s.getSubtotal);
-  const getDiscountedSubtotal = useCartStore((s) => s.getDiscountedSubtotal);
   const getVatAmount = useCartStore((s) => s.getVatAmount);
   const getTotal = useCartStore((s) => s.getTotal);
   const vatRate = useCartStore((s) => s.vatRate);
@@ -83,8 +88,20 @@ export default function TPVScreen() {
     db.select().from(products).where(eq(products.isActive, true)).orderBy(products.name)
   );
 
+  // Only load recent sales for favorite products (last 60 days)
+  // to avoid loading unbounded data as the sales table grows
+  const sixtyDaysAgo = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 60);
+    return toSQLiteDate(d);
+  }, []);
+
   const { data: allSales } = useLiveQuery(
-    db.select().from(sales).orderBy(sales.timestamp)
+    db
+      .select()
+      .from(sales)
+      .where(and(gte(sales.timestamp, sixtyDaysAgo), eq(sales.isVoided, false)))
+      .orderBy(sales.timestamp)
   );
 
   const { data: allModifiers } = useLiveQuery(
@@ -118,28 +135,37 @@ export default function TPVScreen() {
   }, [allProducts, allSales]);
 
   // ── Filtrar productos ──
-  const filteredProducts = (allProducts ?? []).filter((p) => {
+  const filteredProducts = useMemo(() => (allProducts ?? []).filter((p) => {
     if (selectedCategoryId !== null && p.categoryId !== selectedCategoryId) {
       return false;
     }
     return true;
-  });
+  }), [allProducts, selectedCategoryId]);
 
   // ── Map de categorías ──
-  const categoryMap = (allCategories ?? []).reduce<Record<number, Category>>(
+  const categoryMap = useMemo(() => (allCategories ?? []).reduce<Record<number, Category>>(
     (acc, cat) => {
       acc[cat.id] = cat;
       return acc;
     },
     {}
-  );
+  ), [allCategories]);
 
   // ── Handlers ──
 
   const handleProductPress = useCallback(
     (product: Product) => {
       console.log('[TPV] Product pressed:', product.name, 'stock:', product.stock);
-      if (product.stock <= 0) return;
+      
+      const currentItems = useCartStore.getState().items;
+      const qtyInCart = currentItems
+        .filter((i) => i.productId === product.id)
+        .reduce((sum, i) => sum + i.quantity, 0);
+
+      if (qtyInCart >= product.stock) {
+        setSnackbar({ visible: true, message: `⚠️ Sin stock suficiente de ${product.name}` });
+        return;
+      }
 
       if (product.isCustomizable) {
         console.log('[TPV] Opening modifier modal for:', product.name);
@@ -183,6 +209,7 @@ export default function TPVScreen() {
 
   const handleOpenCheckout = useCallback(() => {
     if (items.length === 0) return;
+    setShowMobileOrder(false);
     setShowCheckoutModal(true);
   }, [items.length]);
 
@@ -191,8 +218,6 @@ export default function TPVScreen() {
 
     setIsConfirming(true);
     try {
-      const subtotal = getSubtotal();
-      const discountedSubtotal = getDiscountedSubtotal();
       const vatAmount = getVatAmount();
       const total = getTotal();
 
@@ -207,27 +232,37 @@ export default function TPVScreen() {
         notes: item.notes || undefined,
       }));
 
-      // Guardar venta en BD
-      await db.insert(sales).values({
-        totalWithoutVat: discountedSubtotal,
-        totalWithVat: total,
-        vatRate: vatRate,
-        orderDetailsJson: JSON.stringify(orderDetails),
-        paymentMethod,
-        customerName: customerName || null,
-      });
+      // Transacción atómica: guardar venta + decrementar stock
+      // Lee el stock actual de la BD en cada iteración para evitar race conditions
+      await db.transaction(async (tx) => {
+        // 1. Guardar venta
+        await tx.insert(sales).values({
+          totalWithoutVat: total - vatAmount,
+          totalWithVat: total,
+          vatRate: vatRate,
+          orderDetailsJson: JSON.stringify(orderDetails),
+          paymentMethod,
+          customerName: customerName || null,
+        });
 
-      // Restar stock de cada producto
-      for (const item of items) {
-        const product = (allProducts ?? []).find((p) => p.id === item.productId);
-        if (product) {
-          const newStock = Math.max(0, product.stock - item.quantity);
-          await db
-            .update(products)
-            .set({ stock: newStock, updatedAt: new Date().toISOString() })
-            .where(eq(products.id, item.productId));
+        // 2. Decrementar stock atómicamente
+        for (const item of items) {
+          // Leer stock actual directamente de la BD
+          const currentProduct = await tx
+            .select()
+            .from(products)
+            .where(eq(products.id, item.productId))
+            .get();
+
+          if (currentProduct) {
+            const newStock = Math.max(0, currentProduct.stock - item.quantity);
+            await tx
+              .update(products)
+              .set({ stock: newStock, updatedAt: new Date().toISOString() })
+              .where(eq(products.id, item.productId));
+          }
         }
-      }
+      });
 
       // Limpiar carrito
       clearCart();
@@ -237,10 +272,11 @@ export default function TPVScreen() {
 
       setSnackbar({
         visible: true,
-        message: `🎉 Pedido confirmado — ${total.toFixed(2)} € (${paymentMethod === 'cash' ? 'Efectivo' : 'Tarjeta'})`,
+        message: `Pedido confirmado — ${total.toFixed(2)} € (${paymentMethod === 'cash' ? 'Efectivo' : 'Tarjeta'})`,
       });
     } catch (error) {
       console.error('[TPV] Error al confirmar pedido:', error);
+      setShowCheckoutModal(false);
       Alert.alert(
         'Error',
         'No se pudo guardar el pedido. Inténtalo de nuevo.'
@@ -248,7 +284,7 @@ export default function TPVScreen() {
     } finally {
       setIsConfirming(false);
     }
-  }, [items, getSubtotal, getVatAmount, getTotal, vatRate, allProducts, clearCart, paymentMethod, customerName]);
+  }, [items, getVatAmount, getTotal, vatRate, clearCart, paymentMethod, customerName]);
 
   const handleBackup = useCallback(async () => {
     setIsBackingUp(true);
@@ -261,12 +297,23 @@ export default function TPVScreen() {
         db.select().from(sales).orderBy(sales.timestamp),
       ]);
 
+      // Collect images and replace URIs with references
+      const imageFiles: { key: string; uri: string }[] = [];
+      const productsWithRefs = allProducts.map((p) => {
+        if (p.imageUri) {
+          const key = `product_${p.id}`;
+          imageFiles.push({ key, uri: p.imageUri });
+          return { ...p, imageUri: `__IMG_REF__${key}__` };
+        }
+        return p;
+      });
+
       const backup = {
-        version: 1,
+        version: 2,
         exportedAt: new Date().toISOString(),
         data: {
           categories: allCategories,
-          products: allProducts,
+          products: productsWithRefs,
           modifiers: allModifiers,
           productModifiers: allProductModifiers,
           sales: allSales,
@@ -274,21 +321,51 @@ export default function TPVScreen() {
       };
 
       const jsonString = JSON.stringify(backup, null, 2);
-      const fileName = `backup_puesto_luna_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
 
-      const file = new File(Paths.cache, fileName);
-      await file.write(jsonString);
+      // Build zip with JSON + image files
+      const zip = new JSZip();
+      zip.file('backup.json', jsonString);
 
-      await shareAsync(file.uri, {
-        mimeType: 'application/json',
+      for (const { key, uri } of imageFiles) {
+        try {
+          const base64 = await new File(uri).base64();
+          zip.file(`images/${key}.jpg`, base64, { base64: true });
+        } catch {
+          console.warn('[Backup] Could not read image for:', key);
+        }
+      }
+
+      const zipBlob = await zip.generateAsync({
+        type: 'base64',
+        compression: 'DEFLATE',
+        compressionOptions: { level: 6 },
+      });
+
+      const fileName = `backup_puesto_luna_${new Date().toISOString().replace(/[:.]/g, '-')}.zip`;
+      const cacheDir = new Directory(Paths.cache);
+      const zipFile = new File(Paths.cache, fileName);
+      
+      // Ensure cache directory exists
+      try {
+        cacheDir.create();
+      } catch {
+        // Directory already exists
+      }
+      
+      zipFile.write(zipBlob, { encoding: 'base64' });
+
+      await shareAsync(zipFile.uri, {
+        mimeType: 'application/zip',
         dialogTitle: 'Guardar copia de seguridad',
+        UTI: 'public.zip-archive',
       });
 
       setSnackbar({ visible: true, message: `✅ Backup creado: ${fileName}` });
     } catch (error) {
       console.error('[TPV] Error al crear backup:', error);
-      if (error instanceof Error && error.message.toLowerCase().includes('cancel')) return;
-      Alert.alert('Error', 'No se pudo crear la copia de seguridad.');
+      const msg = error instanceof Error ? error.message : 'Error desconocido';
+      if (msg.toLowerCase().includes('cancel')) return;
+      Alert.alert('Error', `No se pudo crear la copia de seguridad:\n${msg}`);
     } finally {
       setIsBackingUp(false);
     }
@@ -297,15 +374,89 @@ export default function TPVScreen() {
   const handleRestore = useCallback(async () => {
     try {
       const result = await DocumentPicker.getDocumentAsync({
-        type: 'application/json',
+        type: ['application/zip', 'application/json'],
         copyToCacheDirectory: true,
       });
 
       if (result.canceled) return;
 
-      const file = result.assets[0];
-      const fileContent = await new File(file.uri).text();
-      const backup = JSON.parse(fileContent);
+      const pickedFile = result.assets[0];
+      let fileUri = pickedFile.uri;
+
+      // On Android real devices, DocumentPicker may return a content:// URI.
+      // The new File API only supports file:// URIs, so we use legacy FS to copy.
+      if (fileUri.startsWith('content://')) {
+        const cachePath = `${Paths.cache}/restore_backup_temp`;
+        await LegacyFS.copyAsync({ from: fileUri, to: cachePath });
+        fileUri = cachePath;
+      }
+
+      const isZip = fileUri.endsWith('.zip');
+      let backup: any;
+      const imageUriMap: Record<string, string> = {};
+
+      if (isZip) {
+        // ── Restore from zip (v2) ──
+        const zipBase64 = await new File(fileUri).base64();
+        const zip = await JSZip.loadAsync(zipBase64, { base64: true });
+
+        const backupFile = zip.file('backup.json');
+        if (!backupFile) {
+          Alert.alert('Error', 'El archivo zip no contiene backup.json válido.');
+          return;
+        }
+
+        const jsonContent = await backupFile.async('text');
+        try {
+          backup = JSON.parse(jsonContent);
+        } catch {
+          Alert.alert('Error', 'El backup.json dentro del zip no es válido.');
+          return;
+        }
+
+        // Extract images
+        const imageFolder = zip.folder('images');
+        if (imageFolder) {
+          for (const [key, zipEntry] of Object.entries(imageFolder.files)) {
+            if (zipEntry.dir) continue;
+            try {
+              const base64 = await zipEntry.async('base64');
+              const fileName = `restored_${key.replace(/\//g, '_')}_${Date.now()}.jpg`;
+              const destFile = new File(Paths.document, fileName);
+              destFile.write(base64, { encoding: 'base64' });
+              const refKey = key.replace('.jpg', '').replace('images/', '');
+              imageUriMap[`__IMG_REF__${refKey}__`] = destFile.uri;
+            } catch (imgError) {
+              console.warn('[Restore] Could not extract image:', key, imgError);
+            }
+          }
+        }
+      } else {
+        // ── Restore from JSON (legacy v1) ──
+        let fileContent: string;
+        try {
+          fileContent = await new File(fileUri).text();
+        } catch (readError) {
+          console.error('[TPV] Error reading backup file:', readError);
+          Alert.alert('Error', 'No se pudo leer el archivo de backup. Asegúrate de que el archivo es accesible.');
+          return;
+        }
+
+        try {
+          backup = JSON.parse(fileContent);
+        } catch {
+          Alert.alert('Error', 'El archivo no contiene un JSON válido.');
+          return;
+        }
+
+        // Legacy v1 backups have device-specific URIs that won't work here
+        if (backup.data?.products?.length) {
+          backup.data.products = backup.data.products.map((p: any) => ({
+            ...p,
+            imageUri: null,
+          }));
+        }
+      }
 
       if (!backup.data) {
         Alert.alert('Error', 'El archivo no tiene el formato de backup válido.');
@@ -336,9 +487,15 @@ export default function TPVScreen() {
           await tx.insert(categories).values(backup.data.categories);
         }
 
-        // Insertar productos
+        // Insertar productos con URIs corregidas
         if (backup.data.products?.length) {
-          await tx.insert(products).values(backup.data.products);
+          const restoredProducts = backup.data.products.map((p: any) => {
+            if (p.imageUri && imageUriMap[p.imageUri]) {
+              return { ...p, imageUri: imageUriMap[p.imageUri] };
+            }
+            return { ...p, imageUri: null };
+          });
+          await tx.insert(products).values(restoredProducts);
         }
 
         // Insertar modificadores
@@ -346,9 +503,13 @@ export default function TPVScreen() {
           await tx.insert(modifiersTable).values(backup.data.modifiers);
         }
 
-        // Insertar vinculaciones producto-modificador
+        // Insertar vinculaciones producto-modificador (sin IDs para evitar conflictos)
         if (backup.data.productModifiers?.length) {
-          await tx.insert(productModifiers).values(backup.data.productModifiers);
+          const cleanLinks = backup.data.productModifiers.map((pm: any) => ({
+            productId: pm.productId,
+            modifierId: pm.modifierId,
+          }));
+          await tx.insert(productModifiers).values(cleanLinks);
         }
 
         // Insertar ventas
@@ -358,11 +519,12 @@ export default function TPVScreen() {
       });
 
       clearCart();
-      setSnackbar({ visible: true, message: `✅ Base de datos restaurada desde ${file.name}` });
+      setSnackbar({ visible: true, message: `✅ Base de datos restaurada desde ${pickedFile.name}` });
     } catch (error) {
       if (error instanceof Error && error.message === 'cancel') return;
       console.error('[TPV] Error al restaurar:', error);
-      Alert.alert('Error', 'No se pudo restaurar la base de datos. Revisa que el archivo tenga el formato correcto.');
+      const msg = error instanceof Error ? error.message : 'Error desconocido';
+      Alert.alert('Error', `No se pudo restaurar la base de datos:\n${msg}`);
     }
   }, [clearCart]);
 
@@ -452,20 +614,55 @@ export default function TPVScreen() {
               onConfirmOrder={handleOpenCheckout}
               isConfirming={isConfirming}
               total={getTotal()}
+              allProducts={allProducts ?? []}
+              onShowWarning={(msg) => setSnackbar({ visible: true, message: msg })}
             />
           </View>
         )}
       </View>
 
-      {/* ── Panel del pedido en móvil (bottom) ── */}
-      {!isTablet && items.length > 0 && (
-        <View style={[styles.mobileOrder, { paddingBottom: insets.bottom }]}>
-          <OrderPanel
-            onConfirmOrder={handleOpenCheckout}
-            isConfirming={isConfirming}
-            total={getTotal()}
+      {/* ── Panel del pedido en móvil (bottom sheet) ── */}
+      {isPhone && showMobileOrder && items.length > 0 && (
+        <>
+          <Pressable 
+            style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 40 }]} 
+            onPress={() => setShowMobileOrder(false)} 
           />
-        </View>
+          <View style={styles.mobileOrder}>
+            <Pressable
+              style={styles.mobileOrderHandle}
+              onPress={() => setShowMobileOrder(false)}
+            >
+              <View style={[styles.handleBar, { backgroundColor: theme.colors.outlineVariant }]} />
+            </Pressable>
+            <OrderPanel
+              onConfirmOrder={handleOpenCheckout}
+              isConfirming={isConfirming}
+              total={getTotal()}
+              allProducts={allProducts ?? []}
+              onShowWarning={(msg) => setSnackbar({ visible: true, message: msg })}
+            />
+          </View>
+        </>
+      )}
+
+      {/* ── FAB del carrito en móvil ── */}
+      {isPhone && items.length > 0 && !showMobileOrder && (
+        <Pressable
+          onPress={() => setShowMobileOrder(true)}
+          style={[
+            styles.cartFab,
+            {
+              backgroundColor: theme.colors.primary,
+              bottom: 16 + insets.bottom,
+            },
+          ]}
+        >
+          <MaterialCommunityIcons name="cart" size={24} color={theme.colors.onPrimary} />
+          <Text style={[styles.cartFabText, { color: theme.colors.onPrimary }]}>
+            {items.length} · {getTotal().toFixed(2)} €
+          </Text>
+        </Pressable>
       )}
 
       {/* Modal de checkout */}
@@ -501,6 +698,7 @@ export default function TPVScreen() {
         onDismiss={() => setSnackbar({ visible: false, message: '' })}
         duration={1500}
         style={{ backgroundColor: theme.colors.inverseSurface }}
+        wrapperStyle={{ zIndex: 100, elevation: 100 }}
       >
         <Text style={{ color: theme.colors.inverseOnSurface }}>
           {snackbar.message}
@@ -526,8 +724,8 @@ const styles = StyleSheet.create({
     flex: 1, // 100% en móvil
   },
   catalogGrid: {
-    padding: 8,
-    paddingBottom: 24,
+    padding: 6,
+    paddingBottom: 80, // espacio para el FAB del carrito en móvil
   },
   emptyState: {
     flex: 1,
@@ -543,10 +741,46 @@ const styles = StyleSheet.create({
   },
   // ── Panel de pedido (móvil) ──
   mobileOrder: {
-    maxHeight: '50%',
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: '80%',
+    flexDirection: 'column',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
     overflow: 'hidden',
-    elevation: 8,
+    elevation: 12,
+    zIndex: 50,
+  },
+  mobileOrderHandle: {
+    alignItems: 'center',
+    paddingVertical: 10,
+  },
+  handleBar: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+  },
+  // ── FAB del carrito (móvil) ──
+  cartFab: {
+    position: 'absolute',
+    right: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    borderRadius: 28,
+    elevation: 6,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.2,
+    shadowRadius: 6,
+    zIndex: 40,
+  },
+  cartFabText: {
+    fontSize: 15,
+    fontWeight: '700',
   },
 });

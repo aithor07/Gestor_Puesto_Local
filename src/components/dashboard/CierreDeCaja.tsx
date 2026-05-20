@@ -231,6 +231,8 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     overflow: 'hidden',
     padding: 4,
+    maxWidth: 500,
+    width: '100%',
   },
   header: {
     flexDirection: 'row',

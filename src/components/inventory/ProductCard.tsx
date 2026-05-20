@@ -8,6 +8,7 @@ type ProductCardProps = {
   product: Product;
   category?: Category;
   onEdit: (product: Product) => void;
+  onDelete: (product: Product) => void;
   onAdjustStock: (productId: number, delta: number) => void;
 };
 
@@ -19,6 +20,7 @@ export function ProductCard({
   product,
   category,
   onEdit,
+  onDelete,
   onAdjustStock,
 }: ProductCardProps) {
   const theme = useTheme();
@@ -160,6 +162,15 @@ export function ProductCard({
             />
           </View>
         </View>
+
+        {/* Delete button */}
+        <IconButton
+          icon="delete-outline"
+          size={24}
+          iconColor={theme.colors.error}
+          onPress={() => onDelete(product)}
+          style={styles.deleteButton}
+        />
       </View>
     </Card>
   );
@@ -241,7 +252,7 @@ const styles = StyleSheet.create({
   },
   stockControl: {
     alignItems: 'center',
-    minWidth: 100,
+    minWidth: 80,
   },
   stockButtons: {
     flexDirection: 'row',
@@ -254,5 +265,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     minWidth: 32,
     textAlign: 'center',
+  },
+  deleteButton: {
+    margin: 0,
   },
 });

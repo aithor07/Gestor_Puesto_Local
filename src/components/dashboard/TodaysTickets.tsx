@@ -16,21 +16,12 @@ import { sales, products } from '@/src/db/schema';
 import type { Sale, OrderLineItem } from '@/src/db/schema';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { gte } from 'drizzle-orm';
+import { getStartOfDay, toSQLiteDate, parseSQLiteDate } from '@/src/utils/dates';
 
 type TodaysTicketsProps = {
   visible: boolean;
   onDismiss: () => void;
 };
-
-function getStartOfDay(date: Date): Date {
-  const d = new Date(date);
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
-function toSQLiteDate(date: Date): string {
-  return date.toISOString().replace('T', ' ').replace('.000Z', '').replace('Z', '');
-}
 
 export function TodaysTickets({ visible, onDismiss }: TodaysTicketsProps) {
   const theme = useTheme();
@@ -73,6 +64,10 @@ export function TodaysTickets({ visible, onDismiss }: TodaysTicketsProps) {
                         .update(products)
                         .set({ stock: newStock, updatedAt: new Date().toISOString() })
                         .where(eq(products.id, line.productId));
+                    } else {
+                      console.warn(
+                        `[TodaysTickets] No se pudo restaurar stock de "${line.productName}" (id: ${line.productId}) — producto eliminado`
+                      );
                     }
                   }
 
@@ -100,7 +95,7 @@ export function TodaysTickets({ visible, onDismiss }: TodaysTicketsProps) {
 
   const formatTime = (timestamp: string) => {
     try {
-      return new Date(timestamp.replace(' ', 'T') + 'Z').toLocaleTimeString('es-ES', {
+      return parseSQLiteDate(timestamp).toLocaleTimeString('es-ES', {
         hour: '2-digit',
         minute: '2-digit',
       });
